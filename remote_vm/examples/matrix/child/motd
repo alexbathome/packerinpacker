@@ -1,0 +1,4 @@
+Welcome to the child image.
+
+Built on the base image (same kernel, packages and DKMS modules), with this
+file added as a layer.

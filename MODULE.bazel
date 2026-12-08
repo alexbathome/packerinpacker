@@ -1,0 +1,214 @@
+"""packerinpacker: Bazel rules for executing build steps within a remote VM."""
+
+module(
+    name = "packerinpacker",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_distroless", version = "0.9.4")
+bazel_dep(name = "tar.bzl", version = "0.6.0")
+
+# Packer + plugins, as toolchains per exec platform. Consumers can set versions
+# with packer.toolchain / packer.plugin tags; see packer/extensions.bzl.
+packer = use_extension("//packer:extensions.bzl", "packer")
+use_repo(packer, "packer_toolchains")
+
+register_toolchains("@packer_toolchains//:all")
+
+# QEMU itself comes from the host for now (found on PATH).
+host_qemu = use_repo_rule("//packer/private:host_qemu.bzl", "host_qemu")
+
+host_qemu(name = "host_qemu")
+
+# Adds `:deb` / `:debs` targets to apt hub repos, and flat-repo support
+# (suites ending in "/", needed for NVIDIA's DOCA repo).
+# NOTE: overrides only apply in the root module; consumers must apply this
+# patch themselves until it's upstreamed.
+single_version_override(
+    module_name = "rules_distroless",
+    patch_strip = 1,
+    patches = ["//patches:rules_distroless-deb-targets-and-flat-repos.patch"],
+)
+
+# Example package sets for remote_vm/examples (dev only: not visible to consumers).
+apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt", dev_dependency = True)
+
+# Debian 13 (trixie). Snapshot URLs keep resolution reproducible.
+apt.sources_list(
+    architectures = ["arm64"],
+    components = ["main"],
+    suites = ["trixie"],
+    types = ["deb"],
+    uris = ["https://snapshot.debian.org/archive/debian/20261201T000000Z"],
+)
+
+# NVIDIA DOCA (flat repo: <uri>/<dir>/Packages; the trailing "/" marks it flat).
+# x86_64 hosts: suites = ["x86_64/"], architectures = ["amd64"].
+apt.sources_list(
+    architectures = ["arm64"],
+    suites = ["arm64-sbsa/"],
+    types = ["deb"],
+    uris = ["https://linux.mellanox.com/public/repo/doca/3.6.0/debian13"],
+)
+
+# Build environment for the chroot inside the VM: toolchain, dkms, and the
+# headers of every kernel to build modules for. (Packages must name their
+# arch when the source doesn't carry amd64.)
+apt.install(
+    dependency_set = "vm_chroot",
+    packages = [
+        "base-files:arm64",
+        "bash:arm64",
+        "build-essential:arm64",
+        "coreutils:arm64",
+        "dash:arm64",
+        "diffutils:arm64",
+        "dkms:arm64",
+        "dpkg:arm64",
+        "findutils:arm64",
+        "grep:arm64",
+        "gzip:arm64",
+        "kmod:arm64",
+        "libc-bin:arm64",
+        "linux-headers-6.12.117+deb13-arm64:arm64",
+        "mawk:arm64",
+        "perl:arm64",
+        "sed:arm64",
+        "tar:arm64",
+        "util-linux:arm64",
+        "xz-utils:arm64",
+    ],
+    suites = ["trixie"],
+)
+
+# Packages whose DKMS sources get built.
+apt.install(
+    dependency_set = "dkms_example",
+    packages = ["v4l2loopback-dkms:arm64"],
+    suites = ["trixie"],
+)
+
+apt.install(
+    dependency_set = "doca",
+    packages = ["mlnx-ofed-kernel-dkms:arm64"],
+)
+
+# ---- Example bootable disk image (remote_vm/examples/image) -------------------
+
+# Tools the image steps run inside the build VM.
+apt.install(
+    dependency_set = "image_tools",
+    packages = [
+        "apt:arm64",
+        "apt-utils:arm64",
+        "base-files:arm64",
+        "bash:arm64",
+        "coreutils:arm64",
+        "dash:arm64",
+        "diffutils:arm64",
+        "dosfstools:arm64",
+        "dpkg:arm64",
+        "e2fsprogs:arm64",
+        "fdisk:arm64",
+        "findutils:arm64",
+        "grep:arm64",
+        "gzip:arm64",
+        "libc-bin:arm64",
+        "mawk:arm64",
+        "mmdebstrap:arm64",
+        "mount:arm64",
+        "mtools:arm64",
+        "sed:arm64",
+        "tar:arm64",
+        "util-linux:arm64",
+        "xz-utils:arm64",
+        "zstd:arm64",
+    ],
+    suites = ["trixie"],
+)
+
+# What goes on the image: Debian's essential set, systemd, the kernel the DKMS
+# example builds for, and cloud-init + sshd so the boot test can log in.
+apt.install(
+    dependency_set = "image",
+    packages = [
+        # Essential: yes (dpkg/apt assume these exist)
+        "base-files:arm64",
+        "base-passwd:arm64",
+        "bash:arm64",
+        "bsdutils:arm64",
+        "coreutils:arm64",
+        "dash:arm64",
+        "debconf:arm64",
+        "debianutils:arm64",
+        "diffutils:arm64",
+        "dpkg:arm64",
+        "findutils:arm64",
+        "grep:arm64",
+        "gzip:arm64",
+        "hostname:arm64",
+        "init-system-helpers:arm64",
+        "libc-bin:arm64",
+        "login:arm64",
+        "mawk:arm64",
+        "ncurses-base:arm64",
+        "ncurses-bin:arm64",
+        "perl-base:arm64",
+        "sed:arm64",
+        "sysvinit-utils:arm64",
+        "tar:arm64",
+        "util-linux:arm64",
+        # Boot + system
+        "apt:arm64",
+        "dbus:arm64",
+        "e2fsprogs:arm64",
+        "initramfs-tools:arm64",
+        "kmod:arm64",
+        "linux-image-6.12.117+deb13-arm64:arm64",
+        "mount:arm64",
+        "passwd:arm64",
+        "systemd:arm64",
+        "systemd-sysv:arm64",
+        "udev:arm64",
+        # Network + access
+        "ca-certificates:arm64",
+        "cloud-init:arm64",
+        "iproute2:arm64",
+        "less:arm64",
+        "netplan.io:arm64",
+        "openssh-server:arm64",
+        "procps:arm64",
+        "sudo:arm64",
+        "systemd-resolved:arm64",
+    ],
+    suites = ["trixie"],
+)
+
+# Secure Boot chain for the ESP: Microsoft-signed shim, MokManager, Debian-signed GRUB.
+apt.install(
+    dependency_set = "efi_boot",
+    packages = [
+        "grub-efi-arm64-signed:arm64",
+        "shim-helpers-arm64-signed:arm64",
+        "shim-signed:arm64",
+    ],
+    suites = ["trixie"],
+)
+
+use_repo(apt, "dkms_example", "doca", "efi_boot", "image", "image_tools", "vm_chroot")
+
+# Build VM image for remote_vm/examples (same as e2e/smoke uses).
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "debian_13_genericcloud_arm64",
+    dev_dependency = True,
+    downloaded_file_path = "disk.qcow2",
+    integrity = "sha512-glTUncdW0l97D0z4Z+7vU1iCYDc06NslhnDaQuKcxY3AwLcnkq5L4mpkqnXZvoDGCMun5ZKIIvNjlOorWuegUA==",
+    urls = ["https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-genericcloud-arm64-20261130-2678.qcow2"],
+)
+
+# ---- Ubuntu image matrix (remote_vm/examples/matrix) ---------------------------
+include("//remote_vm/examples/matrix:ubuntu.MODULE.bazel")

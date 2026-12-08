@@ -1,0 +1,301 @@
+diff -ruN a/apt/extensions.bzl b/apt/extensions.bzl
+--- a/apt/extensions.bzl	2026-12-08 23:32:54
++++ b/apt/extensions.bzl	2026-12-08 23:32:54
+@@ -15,6 +15,28 @@
+ 
+ ITERATION_MAX = 2147483646
+ 
++def _is_flat(suite):
++    """A suite ending in `/` names a flat repository (no dists/ tree).
++
++    https://wiki.debian.org/DebianRepository/Format#Flat_Repository_Format
++    E.g. `deb https://example.com/repo x86_64/` serves
++    https://example.com/repo/x86_64/Packages, and its `Filename:` entries are
++    relative to that directory. Internally the suite is keyed without the
++    trailing slash (`x86_64`).
++    """
++    return suite.endswith("/")
++
++def _suite_name(suite):
++    return suite.rstrip("/") if _is_flat(suite) else suite
++
++def _deb_urls(sources, flat_suites, package):
++    suite = package["suite"]
++    prefix = suite + "/" if suite in flat_suites else ""
++    return [
++        uri + "/" + prefix + package["filename"]
++        for uri in sources[suite]["uris"]
++    ]
++
+ def _get_auth(mctx, urls):
+     """Given the list of URLs obtain the correct auth dict."""
+     if "NETRC" in mctx.os.environ:
+@@ -23,7 +45,7 @@
+         netrc = read_user_netrc(mctx)
+     return use_netrc(netrc, urls, {})
+ 
+-def _start_downloads(mctx, urls, dist, comp, arch, integrity, index_type, cached_format = None):
++def _start_downloads(mctx, urls, dist, comp, arch, integrity, index_type, cached_format = None, flat = False):
+     """Initiate all format downloads for a given index type with block=False.
+ 
+     If cached_format is set, only that extension is attempted — avoiding
+@@ -64,7 +86,10 @@
+             # .xz/.gz/.bz2 would both write to the same final path.
+             ext_name = ext.lstrip(".") if ext else "raw"
+             output = "{}/{}/{}/{}{}".format(target_triple, url_idx, ext_name, index_type, ext)
+-            if index_type == "Packages":
++            if flat:
++                # Flat repos have one Packages index for every architecture, and no Contents.
++                dist_url = "{}/{}/{}{}".format(url, dist, index_type, ext)
++            elif index_type == "Packages":
+                 dist_url = "{}/dists/{}/{}/binary-{}/{}{}".format(url, dist, comp, arch, index_type, ext)
+             else:
+                 dist_url = "{}/dists/{}/{}/Contents-{}{}".format(url, dist, comp, arch, ext)
+@@ -129,7 +154,7 @@
+ {}
+         """.format(len(failed_attempts), "\n".join(attempt_messages)))
+ 
+-def _fetch_and_parse_sources(mctx, repo, glock, snapshot_suites, formats):
++def _fetch_and_parse_sources(mctx, repo, glock, snapshot_suites, formats, flat_suites):
+     """Fetch all package indices and contents in parallel, then parse them.
+ 
+     Returns the set (as a dict) of fact keys that belong to the current sources,
+@@ -176,10 +201,11 @@
+             glock.facts().get(pkg_fact_key, ""),
+             "Packages",
+             cached_format = cached_pkg_format,
++            flat = dist in flat_suites,
+         )
+ 
+         cnt_tokens = None
+-        if cached_cnt_format != "unavailable":
++        if cached_cnt_format != "unavailable" and dist not in flat_suites:
+             cnt_tokens = _start_downloads(
+                 mctx,
+                 urls,
+@@ -252,13 +278,16 @@
+ 
+     # First pass over sources_list: classify suites as snapshot or rolling
+     snapshot_suites = {}
++    flat_suites = {}
+     for mod in mctx.modules:
+         for sl in mod.tags.sources_list:
+             uris = [uri.removeprefix("mirror+") for uri in sl.uris]
+             is_snapshot = len(uris) > 0 and all([util.is_snapshot_uri(uri) for uri in uris])
+-            if is_snapshot:
+-                for suite in sl.suites:
+-                    snapshot_suites[suite] = True
++            for suite in sl.suites:
++                if is_snapshot:
++                    snapshot_suites[_suite_name(suite)] = True
++                if _is_flat(suite):
++                    flat_suites[_suite_name(suite)] = True
+ 
+     repo = deb_repository.new()
+     resolver = dependency_resolver.new(repo)
+@@ -272,16 +301,19 @@
+             architectures = sl.architectures
+ 
+             for suite in sl.suites:
++                # Flat repos have no components; use a single placeholder.
++                components = [""] if _is_flat(suite) else sl.components
++                suite = _suite_name(suite)
+                 glock.add_source(
+                     suite,
+                     uris = uris,
+                     types = sl.types,
+-                    components = sl.components,
++                    components = components,
+                     architectures = architectures,
+                 )
+ 
+                 repo.add_source(
+-                    (uris, suite, sl.components, architectures),
++                    (uris, suite, components, architectures),
+                 )
+ 
+     # Seed cached formats from facts (which extensions each remote serves)
+@@ -289,7 +321,7 @@
+ 
+     # Fetch all sources_list in parallel and parse them. `used_keys` is the set
+     # of fact keys for the current sources, used below to prune stale facts.
+-    used_keys = _fetch_and_parse_sources(mctx, repo, glock, snapshot_suites, formats)
++    used_keys = _fetch_and_parse_sources(mctx, repo, glock, snapshot_suites, formats, flat_suites)
+ 
+     sources = glock.sources()
+     dependency_sets = glock.dependency_sets()
+@@ -312,7 +344,7 @@
+                         name = constraint["name"],
+                         version = constraint["version"],
+                         arch = "amd64",
+-                        suites = install.suites,
++                        suites = [_suite_name(s) for s in install.suites],
+                     )
+                     if warning:
+                         util.warning(mctx, warning)
+@@ -326,7 +358,7 @@
+                             constraint["name"],
+                             constraint["version"],
+                             "amd64",
+-                            install.suites,
++                            [_suite_name(s) for s in install.suites],
+                         ))
+                         continue
+ 
+@@ -339,7 +371,7 @@
+                         constraint["name"],
+                         constraint["version"],
+                         arch,
+-                        install.suites,
++                        [_suite_name(s) for s in install.suites],
+                     ))
+ 
+     for i in range(0, ITERATION_MAX + 1):
+@@ -448,10 +480,7 @@
+         deb_import(
+             name = util.sanitize(package_key),
+             target_name = util.sanitize(package_key),
+-            urls = [
+-                uri + "/" + package["filename"]
+-                for uri in sources[package["suite"]]["uris"]
+-            ],
++            urls = _deb_urls(sources, flat_suites, package),
+             sha256 = package["sha256"],
+             mergedusr = False,
+             depends_on = package["depends_on"],
+diff -ruN a/apt/private/deb_import.bzl b/apt/private/deb_import.bzl
+--- a/apt/private/deb_import.bzl	2026-12-08 23:32:54
++++ b/apt/private/deb_import.bzl	2026-12-08 23:32:54
+@@ -25,11 +25,18 @@
+ 
+ filegroup(
+     name = "control",
+-    srcs = glob(["control.tar.*"]),
++    srcs = glob(["control.tar*"]),  # also uncompressed control.tar (e.g. Ubuntu kernel debs)
+     visibility = ["//visibility:public"],
+ )
+ 
++# The original .deb, e.g. for `dpkg -i` in a chroot or VM.
+ filegroup(
++    name = "deb",
++    srcs = glob(["*.deb"]),
++    visibility = ["//visibility:public"],
++)
++
++filegroup(
+     name = "{target_name}",
+     srcs = {depends_on} + [":data"],
+     visibility = ["//visibility:public"],
+@@ -444,10 +451,16 @@
+     return (build_file_content, outs, symlinks)
+ 
+ def _deb_import_impl(rctx):
+-    rctx.download_and_extract(
++    # Keep the .deb itself around (exposed as `:deb`, under its pool file
++    # name so debs from many packages can sit in one directory) and extract
++    # it next to it.
++    deb = rctx.attr.urls[0].split("/")[-1]
++    rctx.download(
+         url = rctx.attr.urls,
+         sha256 = rctx.attr.sha256,
++        output = deb,
+     )
++    rctx.extract(deb)
+ 
+     # Rebuild the {file: canonical_name(dependency_repo)} index from each dependency's own filemap.
+     # The first dependency that provides a path wins.
+diff -ruN a/apt/private/package.BUILD.tmpl b/apt/private/package.BUILD.tmpl
+--- a/apt/private/package.BUILD.tmpl	2026-12-08 23:32:54
++++ b/apt/private/package.BUILD.tmpl	2026-12-08 23:32:54
+@@ -17,3 +17,16 @@
+     srcs = {deps} + [":data"],
+     visibility = ["//visibility:public"],
+ )
++
++alias(
++    name = "deb",
++    actual = "@{repo_name}//:deb",
++    visibility = ["//visibility:public"],
++)
++
++# This package's .deb plus the .debs of its (transitive) dependencies.
++filegroup(
++    name = "debs",
++    srcs = {deb_deps} + [":deb"],
++    visibility = ["//visibility:public"],
++)
+diff -ruN a/apt/private/translate_dependency_set.bzl b/apt/private/translate_dependency_set.bzl
+--- a/apt/private/translate_dependency_set.bzl	2026-12-08 23:32:54
++++ b/apt/private/translate_dependency_set.bzl	2026-12-08 23:32:54
+@@ -72,6 +72,17 @@
+ )
+ 
+ 
++# The .debs of every package in the set plus their dependencies, e.g. to
++# `dpkg -i` them somewhere else (a chroot, a VM).
++filegroup(
++    name = "debs",
++    srcs = select({{
++        "//:linux_%s" % arch: ["//%s/%s:debs" % (package, arch) for package in packages]
++        for arch, packages in _PACKAGES.items()
++    }}) if _PACKAGES else [],
++    visibility = ["//visibility:public"],
++)
++
+ # A filegroup that contains all the packages and the dpkg status file.
+ filegroup(
+     name = "{target_name}",
+@@ -122,6 +133,18 @@
+     visibility = ["//visibility:public"],
+ )
+ 
++alias(
++    name = "deb",
++    actual = select({deb_targets}, no_match_error = NO_MATCH_ERROR),
++    visibility = ["//visibility:public"],
++)
++
++alias(
++    name = "debs",
++    actual = select({debs_targets}, no_match_error = NO_MATCH_ERROR),
++    visibility = ["//visibility:public"],
++)
++
+ {extra}
+ '''
+ 
+@@ -141,9 +164,9 @@
+ # this scoping, a package's `depends_on` (which spans every architecture the
+ # lockfile knows about) would leak foreign-architecture deps into a single
+ # architecture's target, causing file duplication that confuses `flatten`.
+-def package_deps_for_architecture(packages, package, architecture):
++def package_deps_for_architecture(packages, package, architecture, target = "data"):
+     return [
+-        "@" + util.sanitize(dep_key) + "//:data"
++        "@" + util.sanitize(dep_key) + "//:" + target
+         for dep_key in package["depends_on"]
+         if packages[dep_key]["architecture"] in [architecture, "all"]
+     ]
+@@ -209,6 +232,7 @@
+                     control_targets = '"@%s//:control"' % repo_name,
+                     src = '"@%s//:data"' % repo_name,
+                     deps = package_deps_for_architecture(packages, package, architecture),
++                    deb_deps = package_deps_for_architecture(packages, package, architecture, target = "deb"),
+                     urls = [
+                         uri + "/" + package["filename"]
+                         for uri in sources[package["suite"]]["uris"]
+@@ -250,6 +274,14 @@
+                 }),
+                 deps = starlark_codegen_utils.to_dict_list_attr({
+                     "//:linux_%s" % architecture: ["//%s/%s" % (package_name, architecture)]
++                    for architecture in architectures
++                }),
++                deb_targets = starlark_codegen_utils.to_dict_attr({
++                    "//:linux_%s" % architecture: "//%s/%s:deb" % (package_name, architecture)
++                    for architecture in architectures
++                }),
++                debs_targets = starlark_codegen_utils.to_dict_attr({
++                    "//:linux_%s" % architecture: "//%s/%s:debs" % (package_name, architecture)
+                     for architecture in architectures
+                 }),
+                 extra = extra,

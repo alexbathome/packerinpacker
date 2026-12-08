@@ -1,0 +1,43 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+bzl_library(
+    name = "chroot_build",
+    srcs = ["chroot_build.bzl"],
+    visibility = ["//packer:__subpackages__"],
+    deps = ["//distroless/private:tar"],
+)
+
+exports_files(["run_packer.sh"])
+
+bzl_library(
+    name = "qemu_vm",
+    srcs = [
+        "qemu_info.bzl",
+        "qemu_template.bzl",
+        "qemu_vm.bzl",
+    ],
+    visibility = [
+        "//packer:__subpackages__",
+        "//remote_vm:__subpackages__",
+    ],
+)
+
+bzl_library(
+    name = "toolchain",
+    srcs = [
+        "extension.bzl",
+        "repositories.bzl",
+        "toolchain.bzl",
+        "versions.bzl",
+    ],
+    visibility = [
+        "//packer:__subpackages__",
+        "//remote_vm:__subpackages__",
+    ],
+)
+
+bzl_library(
+    name = "host_qemu",
+    srcs = ["host_qemu.bzl"],
+    visibility = ["//visibility:public"],
+)

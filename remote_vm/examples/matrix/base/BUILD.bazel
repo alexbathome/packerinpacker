@@ -1,0 +1,9 @@
+load("//remote_vm/examples/matrix:matrix.bzl", "base_image")
+
+# Ubuntu 22.04 / 24.04 / 26.04 x amd64 / arm64: kernel, systemd, cloud-init,
+# sshd, vim, curl, jq, htop, tmux, plus v4l2loopback built with DKMS for each
+# release's kernel.
+#
+#   bazel query //remote_vm/examples/matrix/base:all
+#   bazel build //remote_vm/examples/matrix/base:base_ubuntu_2404_arm64
+base_image(name = "base")

@@ -1,0 +1,29 @@
+load("//remote_vm:defs.bzl", "dkms_build")
+
+# Package sets and the VM image are declared (dev-only) in the root MODULE.bazel.
+#
+#   bazel build //remote_vm/examples/dkms:v4l2loopback
+#   tar tf bazel-bin/remote_vm/examples/dkms/v4l2loopback.tar
+
+# Small Debian DKMS package: fast smoke test of the whole pipeline.
+dkms_build(
+    name = "v4l2loopback",
+    visibility = ["//remote_vm/examples:__subpackages__"],
+    arch = "aarch64",
+    chroot = "@vm_chroot//:flat",
+    debs = ["@dkms_example//:debs"],
+    vm_image = "@debian_13_genericcloud_arm64//file",
+    kernel_versions = ["6.12.117+deb13-arm64"],
+)
+
+# NVIDIA DOCA OFED kernel drivers (mlx5, ib_core, ...). Slow: ~10k files of C.
+dkms_build(
+    name = "mlnx_ofed_kernel",
+    arch = "aarch64",
+    chroot = "@vm_chroot//:flat",
+    cpus = 8,
+    debs = ["@doca//:debs"],
+    vm_image = "@debian_13_genericcloud_arm64//file",
+    kernel_versions = ["6.12.117+deb13-arm64"],
+    memory = 8192,
+)

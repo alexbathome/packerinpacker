@@ -1,0 +1,28 @@
+load("@tar.bzl//tar:tar.bzl", "tar")
+load("//remote_vm/examples/matrix:matrix.bzl", "child_image")
+
+# Files the child adds on top of the base, as a rootfs layer.
+tar(
+    name = "files",
+    srcs = ["motd"],
+    mtree = [
+        "./etc/motd uid=0 gid=0 mode=0644 time=0 type=file content=$(location motd)",
+    ],
+)
+
+# One child image per base variant:
+#
+#   bazel query //remote_vm/examples/matrix/child:all
+#     //remote_vm/examples/matrix/child:child_ubuntu_2204_amd64
+#     //remote_vm/examples/matrix/child:child_ubuntu_2204_arm64
+#     //remote_vm/examples/matrix/child:child_ubuntu_2404_amd64
+#     ...
+#
+#   bazel build //remote_vm/examples/matrix/child:child_ubuntu_2404_arm64
+#   bazel build //remote_vm/examples/matrix/child         # every variant
+child_image(
+    name = "child",
+    base = "//remote_vm/examples/matrix/base",
+    boot_test_commands = ["cat /etc/motd"],
+    layers = [":files"],
+)

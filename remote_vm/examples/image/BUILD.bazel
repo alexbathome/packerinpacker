@@ -1,0 +1,71 @@
+load("//packer:defs.bzl", "packer_qemu_vm")
+load("//remote_vm:defs.bzl", "disk_image", "efi_bootloader", "initramfs", "rootfs")
+
+# A bootable Debian 13 arm64 disk image (UEFI, Secure Boot chain via shim),
+# with the v4l2loopback DKMS module from //remote_vm/examples/dkms baked in.
+#
+#   bazel build //remote_vm/examples/image:disk        # raw GPT image
+#   bazel build //remote_vm/examples/image:boot_test   # boots it in QEMU
+#   cat bazel-bin/remote_vm/examples/image/boot_test.log
+
+KERNEL_VERSION = "6.12.117+deb13-arm64"
+
+# The build steps run in an arm64 Debian cloud VM (vm_image).
+
+rootfs(
+    name = "rootfs",
+    arch = "aarch64",
+    debs = ["@image//:debs"],
+    layers = ["//remote_vm/examples/dkms:v4l2loopback"],
+    tools = "@image_tools//:flat",
+    vm_image = "@debian_13_genericcloud_arm64//file",
+)
+
+initramfs(
+    name = "initramfs",
+    arch = "aarch64",
+    kernel_version = KERNEL_VERSION,
+    rootfs = ":rootfs",
+    vm_image = "@debian_13_genericcloud_arm64//file",
+)
+
+efi_bootloader(
+    name = "esp",
+    arch = "aarch64",
+    cmdline = "ro console=tty0 console=ttyAMA0",
+    fstab = "fstab",
+    grub = "@efi_boot//grub-efi-arm64-signed:deb",
+    kernel_version = KERNEL_VERSION,
+    shim = "@efi_boot//shim-signed:deb",
+    mok_manager = "@efi_boot//shim-helpers-arm64-signed:deb",
+)
+
+disk_image(
+    name = "disk",
+    arch = "aarch64",
+    esp = ":esp",
+    fstab = "fstab",
+    initramfs = ":initramfs",
+    rootfs = ":rootfs",
+    sfdisk = "layout.sfdisk",
+    image_size = "3G",
+    tools = "@image_tools//:flat",
+    vm_image = "@debian_13_genericcloud_arm64//file",
+)
+
+# Boots the image (UEFI -> shim -> GRUB -> kernel + initramfs -> systemd),
+# logs in via cloud-init + sshd, and loads the DKMS-built module.
+packer_qemu_vm(
+    name = "boot_test",
+    arch = "aarch64",
+    commands = [
+        "uname -a",
+        "cat /proc/cmdline",
+        "findmnt -no SOURCE,TARGET,FSTYPE /",
+        "findmnt -no SOURCE,TARGET,FSTYPE /boot/efi",
+        "sudo modprobe v4l2loopback && lsmod | grep v4l2loopback",
+        "/usr/sbin/modinfo -F filename v4l2loopback",
+        "systemctl is-system-running --wait || systemctl --failed --no-pager",
+    ],
+    image = ":disk",
+)

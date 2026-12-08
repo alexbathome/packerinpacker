@@ -1,0 +1,11 @@
+# GPT layout shared by every variant (see `man sfdisk`, "Input format").
+# Partition names must match the LABEL= used for each file system in fstab.
+# label-id and uuid are fixed so images are reproducible.
+label: gpt
+label-id: 5E7A5E1D-0000-4000-8000-000000000002
+unit: sectors
+first-lba: 2048
+
+name="ESP",  size=256MiB, type=uefi,  uuid=5E7A5E1D-0000-4000-8000-0000000000E5
+# Generic Linux data type: one layout for every arch.
+name="root",              type=linux, uuid=5E7A5E1D-0000-4000-8000-00000000000F

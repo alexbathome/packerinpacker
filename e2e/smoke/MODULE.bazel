@@ -1,0 +1,51 @@
+"""Smoke test: consumes packerinpacker like a downstream repo would."""
+
+module(name = "packerinpacker_e2e_smoke")
+
+bazel_dep(name = "packerinpacker", version = "0.0.0")
+local_path_override(
+    module_name = "packerinpacker",
+    path = "../..",
+)
+
+bazel_dep(name = "platforms", version = "1.1.0")
+
+packer = use_extension("@packerinpacker//packer:extensions.bzl", "packer")
+
+# A Packer version packerinpacker doesn't ship checksums for: supply them.
+# Only two platforms listed, so only those two get toolchains.
+packer.toolchain(
+    version = "1.16.2",
+    sha256 = {
+        "darwin_arm64": "3d7e4df8e7e8c21bdf495c4f63ad9189e22540dc8126dee6db791aa8519e8b3a",
+        "linux_amd64": "abbfe0cf74985084112659b53e3565f264f70a20914c3b7c4f789f54f61c2414",
+    },
+)
+
+# Override the default QEMU plugin version.
+packer.plugin(
+    source = "github.com/hashicorp/qemu",
+    version = "1.1.7",
+    sha256 = {
+        "darwin_amd64": "3dc61608ecc5d583cd2aea5b3017ab4d78ea39bbf4090fa9fcd28504f6270b84",
+        "darwin_arm64": "7b68f2f06747f9188ab14d4be07f2ced4611ee32fa6a650721ba2b5385a4e608",
+        "linux_amd64": "2da856928d658afadc210747337027492a9a7856c9914b8888c32a96034794f2",
+        "linux_arm64": "0e2446c5fded97a5ec28a20ddcf5d1cea06e21940ba4aa6b7e051d20f620daa9",
+    },
+)
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "debian_13_genericcloud_amd64",
+    downloaded_file_path = "disk.qcow2",
+    integrity = "sha512-9buOhOsrmd5T84ss+q1oNkvc66zjAHI1w2dnjwO2KNGLCfwg7iFMJchabz5utM22j86ZeDN+iTnKHzXXbs+EBw==",
+    urls = ["https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-genericcloud-amd64-20261130-2678.qcow2"],
+)
+
+http_file(
+    name = "debian_13_genericcloud_arm64",
+    downloaded_file_path = "disk.qcow2",
+    integrity = "sha512-glTUncdW0l97D0z4Z+7vU1iCYDc06NslhnDaQuKcxY3AwLcnkq5L4mpkqnXZvoDGCMun5ZKIIvNjlOorWuegUA==",
+    urls = ["https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-genericcloud-arm64-20261130-2678.qcow2"],
+)

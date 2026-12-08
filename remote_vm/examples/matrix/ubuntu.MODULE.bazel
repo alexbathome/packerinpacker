@@ -1,0 +1,192 @@
+# Package sets for //remote_vm/examples/matrix (included from the root
+# MODULE.bazel; dev only). Keep in sync with DISTROS in matrix.bzl.
+#
+# Per release <d> (ubuntu_2204, ubuntu_2404, ubuntu_2604), for amd64 + arm64:
+#   @<d>_base   what goes on the base image (essentials, kernel, cloud-init, tools)
+#   @<d>_build  DKMS build chroot: the release's own compiler + kernel headers
+#   @<d>_dkms   packages whose DKMS modules get built into the image
+#   @<d>_efi    signed shim + GRUB for the ESP
+# Plus @ubuntu_tools: mmdebstrap, sfdisk, mkfs.* for the build steps.
+
+apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt", dev_dependency = True)
+
+# snapshot.ubuntu.com serves amd64 and arm64 (ports) from one path. Only
+# <release> + <release>-updates: rules_distroless downloads every source's
+# Packages *and* Contents index, so each extra suite costs resolution time.
+apt.sources_list(
+    architectures = ["amd64", "arm64"],
+    components = ["main", "universe"],
+    suites = [
+        "jammy",
+        "jammy-updates",
+        "noble",
+        "noble-updates",
+        "resolute",
+        "resolute-updates",
+    ],
+    types = ["deb"],
+    uris = ["https://snapshot.ubuntu.com/ubuntu/20261201T000000Z"],
+)
+
+_ESSENTIAL = [
+    "base-files",
+    "base-passwd",
+    "bash",
+    "bsdutils",
+    "coreutils",
+    "dash",
+    "debconf",
+    "debianutils",
+    "diffutils",
+    "dpkg",
+    "findutils",
+    "grep",
+    "gzip",
+    "hostname",
+    "init-system-helpers",
+    "libc-bin",
+    "login",
+    "mawk",
+    "ncurses-base",
+    "ncurses-bin",
+    "perl-base",
+    "sed",
+    "sysvinit-utils",
+    "tar",
+    "util-linux",
+]
+
+_BASE = _ESSENTIAL + [
+    # boot + system
+    "apt",
+    "dbus",
+    "e2fsprogs",
+    "initramfs-tools",
+    "kmod",
+    "mount",
+    "passwd",
+    "systemd",
+    "systemd-sysv",
+    "udev",
+    # network + access (cloud-init + sshd let the boot test log in)
+    "ca-certificates",
+    "cloud-init",
+    "iproute2",
+    "netplan.io",
+    "openssh-server",
+    "sudo",
+    # the base image's extra tools
+    "curl",
+    "htop",
+    "jq",
+    "less",
+    "procps",
+    "tmux",
+    "vim",
+]
+
+_BUILD = _ESSENTIAL + [
+    "build-essential",
+    "dkms",
+    "kmod",
+    "xz-utils",
+]
+
+# release -> (suites, kernel, release-specific extras)
+_RELEASES = {
+    "ubuntu_2204": (["jammy", "jammy-updates"], "5.15.0-204-generic", []),
+    "ubuntu_2404": (["noble", "noble-updates"], "6.8.0-151-generic", ["systemd-resolved"]),
+    "ubuntu_2604": (["resolute", "resolute-updates"], "7.0.0-44-generic", ["systemd-resolved"]),
+}
+
+[
+    apt.install(
+        dependency_set = d + "_base",
+        packages = _BASE + extras + ["linux-image-" + kver],
+        suites = suites,
+    )
+    for d, (suites, kver, extras) in _RELEASES.items()
+]
+
+[
+    apt.install(
+        dependency_set = d + "_build",
+        packages = _BUILD + ["linux-headers-" + kver],
+        suites = suites,
+    )
+    for d, (suites, kver, extras) in _RELEASES.items()
+]
+
+# Just the -dkms packages: dkms_build unpacks them into the release's build
+# chroot, which already has dkms, the compiler and the headers. (Following
+# their Depends here pulls in arbitrary kernels via virtual packages.)
+[
+    apt.install(
+        dependency_set = d + "_dkms",
+        include_transitive = False,
+        packages = ["v4l2loopback-dkms"],
+        suites = suites,
+    )
+    for d, (suites, kver, extras) in _RELEASES.items()
+]
+
+# Arch-specific names get an explicit :arch (unsuffixed names are resolved for
+# every arch of the source, and grub-efi-amd64-signed has no arm64 build).
+[
+    apt.install(
+        dependency_set = d + "_efi",
+        packages = [
+            "grub-efi-amd64-signed:amd64",
+            "grub-efi-arm64-signed:arm64",
+            "shim-signed",
+        ],
+        suites = suites,
+    )
+    for d, (suites, kver, extras) in _RELEASES.items()
+]
+
+apt.install(
+    dependency_set = "ubuntu_tools",
+    packages = _ESSENTIAL + [
+        "apt",
+        "apt-utils",
+        "dosfstools",
+        "e2fsprogs",
+        "fdisk",
+        "mmdebstrap",
+        "mount",
+        "mtools",
+        "xz-utils",
+        "zstd",
+    ],
+    suites = ["noble", "noble-updates"],
+)
+
+use_repo(
+    apt,
+    "ubuntu_2204_base",
+    "ubuntu_2204_build",
+    "ubuntu_2204_dkms",
+    "ubuntu_2204_efi",
+    "ubuntu_2404_base",
+    "ubuntu_2404_build",
+    "ubuntu_2404_dkms",
+    "ubuntu_2404_efi",
+    "ubuntu_2604_base",
+    "ubuntu_2604_build",
+    "ubuntu_2604_dkms",
+    "ubuntu_2604_efi",
+    "ubuntu_tools",
+)
+
+# Build VMs. The VM's arch must match the image's (chroots run natively);
+# on Apple Silicon, amd64 VMs are emulated (TCG) and slow.
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "debian_13_genericcloud_amd64",
+    dev_dependency = True,
+    downloaded_file_path = "disk.qcow2",
+    integrity = "sha512-9buOhOsrmd5T84ss+q1oNkvc66zjAHI1w2dnjwO2KNGLCfwg7iFMJchabz5utM22j86ZeDN+iTnKHzXXbs+EBw==",
+    urls = ["https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-genericcloud-amd64-20261130-2678.qcow2"],
+)

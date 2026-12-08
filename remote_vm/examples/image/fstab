@@ -1,0 +1,4 @@
+# <file system>  <mount point>  <type>  <options>                   <dump>  <pass>
+# Each LABEL=<x> must be a partition named "<x>" in layout.sfdisk.
+LABEL=root       /              ext4    defaults,errors=remount-ro  0       1
+LABEL=ESP        /boot/efi      vfat    umask=0077                  0       1

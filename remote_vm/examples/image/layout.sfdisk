@@ -1,0 +1,11 @@
+# GPT layout for the example image (see `man sfdisk`, "Input format").
+# Partition names must match the LABEL= used for each file system in fstab.
+# label-id and uuid are fixed so the image is reproducible.
+label: gpt
+label-id: 5E7A5E1D-0000-4000-8000-000000000001
+unit: sectors
+first-lba: 2048
+
+name="ESP",  size=256MiB, type=uefi, uuid=5E7A5E1D-0000-4000-8000-0000000000E5
+# Linux root (ARM-64) partition type, so systemd-gpt-auto-generator recognises it.
+name="root", type=B921B045-1DF0-41C3-AF44-4C6F280D3FAE, uuid=5E7A5E1D-0000-4000-8000-00000000000F

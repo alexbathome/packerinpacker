@@ -1,0 +1,16 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+exports_files([
+    "fstab",
+    "layout.sfdisk",
+])
+
+bzl_library(
+    name = "matrix",
+    srcs = ["matrix.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packer:defs",
+        "//remote_vm:defs",
+    ],
+)
